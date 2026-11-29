@@ -1,0 +1,12 @@
+[
+  { "id": "FENI-001", "product": "Feni Grey Cement 50kg (Bag)", "price": "QAR 38", "stock": "In stock", "notes": "Min order 10 bags. Delivery in Doha and Al Rayyan.", "cat": "Building Materials" },
+  { "id": "FENI-002", "product": "Feni White Cement 40kg (Bag)", "price": "QAR 65", "stock": "In stock", "notes": "Premium white cement for finishes.", "cat": "Building Materials" },
+  { "id": "FENI-003", "product": "Grade 60 HRB Steel Rebar 12mm (per ton)", "price": "QAR 620", "stock": "In stock", "notes": "Cutting and bending services available.", "cat": "Steel" },
+  { "id": "FENI-004", "product": "Grade 60 HRB Steel Rebar 16mm (per ton)", "price": "QAR 585", "stock": "Limited", "notes": "Cutting and bending services available.", "cat": "Steel" },
+  { "id": "FENI-005", "product": "FeniGyp Gypsum Board 12.5mm (Sheet)", "price": "QAR 18", "stock": "In stock", "notes": "Standard interior drywall.", "cat": "Drywall" },
+  { "id": "FENI-006", "product": "FeniGyp Fire-Rated Board 15mm (Sheet)", "price": "QAR 24", "stock": "In stock", "notes": "Fire-rated drywall.", "cat": "Drywall" },
+  { "id": "FENI-007", "product": "FeniCoat Interior Emulsion Paint 20L", "price": "QAR 145", "stock": "In stock", "notes": "White and off-white. Two coats cover about 50 sqm.", "cat": "Paint" },
+  { "id": "FENI-008", "product": "Copper Electrical Cable 2.5mm2 (Roll)", "price": "QAR 410", "stock": "In stock", "notes": "Single-core flexible cable.", "cat": "Electrical" },
+  { "id": "FENI-009", "product": "Split Air Conditioner 1.5HP", "price": "QAR 2350", "stock": "Limited", "notes": "Installation is an add-on. Five-year compressor warranty.", "cat": "HVAC" },
+  { "id": "FENI-010", "product": "Ceramic Floor Tile 60x60 (Box of 10)", "price": "QAR 95", "stock": "In stock", "notes": "Multiple shades available. View samples in office.", "cat": "Tiles" }
+]

@@ -25,7 +25,8 @@ import os
 import re
 from datetime import datetime, timezone
 from email.mime.text import MIMEText
-from typing import List, Optional
+from typing import List, Optional, Dict, Tuple
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -35,6 +36,13 @@ app = FastAPI(
     title="Feni Trading — 24/7 AI Support Agent (FastAPI port)",
     version="1.0.0",
 )
+
+
+@app.on_event("startup")
+async def _startup():
+    """Pre-embed catalog on startup."""
+    await pre_embed_catalog()
+    print(f"Startup: {len(_catalog)} catalog items, {len(_catalog_embs)} embeddings loaded")
 
 # ---------------- Configuration ----------------
 NIM_API_KEY = os.getenv("NIM_API_KEY", "")
@@ -54,6 +62,30 @@ CATALOG_TAB = "RAG_Catalog"
 TICKET_TAB = "Sheet1"
 
 HTTP = httpx.AsyncClient(timeout=60.0)
+
+# Catalog embeddings cache: list of (record, embedding_vector)
+_catalog: List[dict] = []
+_catalog_embs: List[Optional[List[float]]] = []
+
+
+def _load_catalog() -> List[dict]:
+    """Load product catalog from local catalog.json."""
+    path = Path(__file__).parent / "catalog.json"
+    if not path.exists():
+        return []
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def _catalog_embed_text(rec: dict) -> str:
+    """Build the embedding text for a catalog record."""
+    return (
+        f"{rec.get('product','')} | {rec.get('cat','')} | "
+        f"{rec.get('notes','')} | price {rec.get('price','')} | {rec.get('stock','')}"
+    )
 
 SYSTEM_MESSAGE = (
     "You are the 24/7 AI support agent for Feni Trading and Contracting, Doha, Qatar. "
@@ -127,28 +159,37 @@ async def nim_embed(text: str) -> Optional[List[float]]:
 
 
 async def read_catalog() -> List[dict]:
-    """Read RAG_Catalog tab rows from Google Sheets."""
-    if not GOOGLE_ACCESS_TOKEN:
-        return []
+    """Load catalog from local catalog.json (always available)."""
+    global _catalog
+    if not _catalog:
+        _catalog = _load_catalog()
+    return _catalog
+
+
+async def pre_embed_catalog():
+    """Embed all catalog items at startup — called by FastAPI lifespan event."""
+    global _catalog_embs
+    items = await read_catalog()
+    if not items or not NIM_API_KEY:
+        _catalog_embs = []
+        return
+    texts = [_catalog_embed_text(r) for r in items]
     try:
-        r = await HTTP.get(
-            f"https://sheets.googleapis.com/v4/spreadsheets/{SHEET_ID}"
-            f"/values/{CATALOG_TAB}!A:H",
-            headers={"Authorization": f"Bearer {GOOGLE_ACCESS_TOKEN}"},
+        r = await HTTP.post(
+            NIM_EMBED_URL,
+            headers={
+                "Authorization": f"Bearer {NIM_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={"model": NIM_MODEL, "input": texts, "input_type": "passage"},
         )
-        if r.status_code != 200:
-            return []
-        values = r.json().get("values", [])
-        if not values or len(values) < 2:
-            return []
-        header = values[0]
-        rows = []
-        for row in values[1:]:
-            rec = {header[i]: row[i] if i < len(row) else "" for i in range(len(header))}
-            rows.append(rec)
-        return rows
+        if r.status_code == 200:
+            data = r.json()
+            _catalog_embs = [d["embedding"] for d in data.get("data", [])]
+        else:
+            _catalog_embs = []
     except Exception:
-        return []
+        _catalog_embs = []
 
 
 def _cosine(a: List[float], b: List[float]) -> float:
@@ -164,23 +205,22 @@ def _cosine(a: List[float], b: List[float]) -> float:
 
 
 async def retrieve_context(query: str) -> str:
-    """Cosine top-3 over catalog embeddings. Falls back to 'will confirm' text."""
+    """Cosine top-3 over catalog embeddings (cached at startup)."""
+    global _catalog_embs
+    if not _catalog_embs:
+        # Fallback: try to embed on demand if cache is empty
+        await pre_embed_catalog()
     q_emb = await nim_embed(query)
-    rows = await read_catalog()
-    if not q_emb or not rows:
+    items = await read_catalog()
+    if not q_emb or not items or not _catalog_embs:
         return (
             "NO PRODUCT CONTEXT RETRIEVED. For product price or stock questions, "
             "tell the customer you will confirm with the team."
         )
 
     scored = []
-    for rec in rows:
-        emb_raw = rec.get("embedding", "")
-        try:
-            emb = json.loads(emb_raw) if emb_raw else None
-        except Exception:
-            emb = None
-        if not isinstance(emb, list):
+    for rec, emb in zip(items, _catalog_embs):
+        if not emb:
             continue
         score = _cosine(q_emb, emb)
         scored.append(
@@ -314,6 +354,8 @@ async def health():
         "status": "ok",
         "nim_configured": bool(NIM_API_KEY),
         "agnes_configured": bool(AGNES_API_KEY),
+        "catalog_items": len(_catalog),
+        "catalog_embeddings_loaded": len(_catalog_embs),
         "sheets_configured": bool(GOOGLE_ACCESS_TOKEN),
         "gmail_configured": bool(GMAIL_ACCESS_TOKEN),
     }
