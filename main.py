@@ -30,6 +30,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 app = FastAPI(
@@ -346,6 +347,91 @@ async def send_escalation_email(name: str, email: str, message: str, reply: str,
 
 
 # ---------------- Endpoints ----------------
+
+CHAT_UI = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Feni 24/7 AI Support Agent</title>
+<style>
+:root{--bg:#0b1220;--card:#111a2e;--ink:#e6edf7;--mut:#8b98ad;--acc:#4f8cff;--ok:#22c55e}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);display:flex;justify-content:center;min-height:100vh}
+.app{width:100%;max-width:640px;padding:20px 14px 40px}
+h1{font-size:18px;margin:0 0 2px}
+.sub{color:var(--mut);font-size:13px;margin:0 0 14px}
+.badges{display:flex;gap:8px;margin-bottom:14px}
+.badge{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--card);border:1px solid #22304d;color:var(--mut)}
+.badge.on{color:var(--ok);border-color:var(--ok)}
+#log{background:var(--card);border:1px solid #1d2a44;border-radius:14px;padding:16px;height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:82%;padding:10px 14px;border-radius:12px;white-space:pre-wrap}
+.msg.c{align-self:flex-end;background:var(--acc);color:#fff}
+.msg.a{align-self:flex-start;background:#1b2740}
+.meta{font-size:11px;color:var(--mut);align-self:flex-start;margin-top:-6px}
+.row{display:flex;gap:8px;margin-top:12px}
+input{flex:1;background:var(--card);border:1px solid #22304d;color:var(--ink);padding:11px 14px;border-radius:10px;font:inherit}
+button{background:var(--acc);color:#fff;border:0;padding:11px 18px;border-radius:10px;font:inherit;cursor:pointer}
+button:disabled{opacity:.5}
+.note{font-size:11px;color:var(--mut);margin-top:10px}
+</style>
+</head>
+<body>
+<div class="app">
+<h1>Feni Trading &amp; Contracting — 24/7 AI Support Agent</h1>
+<p class="sub">FastAPI service &middot; RAG product answers &middot; English / Arabic / Roman Urdu</p>
+<div class="badges" id="badges"></div>
+<div id="log"><div class="msg a">Assalamu alaikum / Hello! Ask me about products, prices or stock.</div></div>
+<div class="row">
+<input id="m" placeholder="e.g. What is the price of Feni Grey Cement 50kg?"/>
+<button id="go" onclick="send()">Send</button>
+</div>
+<p class="note">Replies under 150 words &middot; prices only from the product catalog &middot; HIGH-priority issues are escalated</p>
+</div>
+<script>
+async function health(){
+  try{
+    const h=await(await fetch('/health')).json();
+    const items=[
+      ['NIM embeddings',h.nim_configured&&h.catalog_embeddings_loaded>0],
+      ['Agnes LLM',h.agnes_configured],
+      ['Catalog',h.catalog_items+' items'],
+    ];
+    document.getElementById('badges').innerHTML=items.map(([t,v])=>
+      `<span class="badge ${v?'on':''}">${t}</span>`).join('');
+  }catch(e){}
+}
+health();
+function add(cls,txt){
+  const d=document.createElement('div');d.className='msg '+cls;d.textContent=txt;
+  document.getElementById('log').appendChild(d);
+  document.getElementById('log').scrollTop=1e9;
+}
+async function send(){
+  const m=document.getElementById('m');if(!m.value.trim())return;
+  const msg=m.value;m.value='';
+  add('c',msg);
+  const go=document.getElementById('go');go.disabled=true;go.textContent='…';
+  try{
+    const r=await(await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:'Web demo',email:'web@demo',message:msg})})).json();
+    add('a',r.reply);
+    const meta=document.createElement('div');meta.className='meta';
+    meta.textContent=`PRIORITY ${r.priority} · ESCALATE ${r.escalated?'YES':'NO'} · ticket ${r.ticketLogged?'logged':'skipped'}`;
+    document.getElementById('log').appendChild(meta);
+  }catch(e){add('a','⚠️ Request failed: '+e)}
+  go.disabled=false;go.textContent='Send';
+}
+document.getElementById('m').addEventListener('keydown',e=>{if(e.key==='Enter')send()});
+</script>
+</body>
+</html>
+"""
+
+
+@app.get("/", response_class=HTMLResponse)
+async def chat_ui():
+    return CHAT_UI
 
 
 @app.get("/health")
