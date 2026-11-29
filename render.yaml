@@ -1,0 +1,33 @@
+# Render.com blueprint — deploys this service automatically
+# Docs: https://render.com/docs/blueprint-spec
+
+services:
+  - type: web
+    name: feni-support-agent
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port 8000
+    envVars:
+      - key: NIM_API_KEY
+        # NVIDIA NIM key — set in Render dashboard or .env
+        value: "REPLACE_WITH_YOUR_NIM_API_KEY"
+      - key: NIM_EMBED_MODEL
+        value: "nvidia/nemotron-3.5-embed-1b"
+      - key: AGNES_BASE
+        value: "https://apihub.agnes-ai.com/v1"
+      - key: AGNES_API_KEY
+        # Fill in your Agnes API key
+        value: "REPLACE_WITH_YOUR_AGNES_API_KEY"
+      - key: AGNES_MODEL
+        value: "agnes-2.5-flash"
+      - key: GOOGLE_ACCESS_TOKEN
+        # OAuth access token with sheets + gmail scopes
+        value: "REPLACE_WITH_YOUR_GOOGLE_ACCESS_TOKEN"
+      - key: GMAIL_ACCESS_TOKEN
+        value: "REPLACE_WITH_YOUR_GMAIL_ACCESS_TOKEN"
+      - key: SHEET_ID
+        value: "1pgvzAjoCsBp1Vcz6jdGg97Lk_vVekoTG1KknM2mrH90"
+      - key: ESCALATION_TO
+        value: "qtrarabunited@gmail.com"

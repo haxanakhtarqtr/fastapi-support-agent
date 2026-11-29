@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets — never commit
+.env
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Uvicorn logs
+*.log
