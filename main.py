@@ -147,6 +147,7 @@ class ChatOut(BaseModel):
     ticketLogged: bool
     emailSent: bool = False
     emailTo: str = ""
+    emailError: str = ""
     status: str
 
 
@@ -439,10 +440,11 @@ def _send_via_resend(to_addr: str, subject: str, html: str) -> None:
         raise RuntimeError(f"Resend {r.status_code}: {r.text[:300]}")
 
 
-async def send_quote_email(to_addr: str, customer_name: str, quote_ids: List[str], fallback_note: str) -> bool:
-    """Send an HTML quotation to the customer. SMTP first (if configured), then Resend."""
+async def send_quote_email(to_addr: str, customer_name: str, quote_ids: List[str], fallback_note: str):
+    """Send an HTML quotation to the customer. SMTP first (if configured), then Resend.
+    Returns (ok: bool, error: str)."""
     if not to_addr:
-        return False
+        return False, "no recipient"
     catalog = await read_catalog()
     by_id = {r.get("id", "").upper(): r for r in catalog}
     items = [by_id[q] for q in quote_ids if q.upper() in by_id]
@@ -454,15 +456,17 @@ async def send_quote_email(to_addr: str, customer_name: str, quote_ids: List[str
     if RESEND_API_KEY:
         senders.append(("Resend", _send_via_resend))
     if not senders:
-        return False
+        return False, "no sender configured"
+    last_err = "unknown"
     for label, fn in senders:
         try:
             await asyncio.to_thread(fn, to_addr, subject, html)
             print(f"Quote email ({label}) sent to {to_addr} ({len(items)} items)")
-            return True
+            return True, ""
         except Exception as e:
+            last_err = f"{label}: {type(e).__name__}: {e}"
             print(f"Quote email ({label}) failed: {e}")
-    return False
+    return False, last_err
 
 
 async def send_escalation_email(name: str, email: str, message: str, reply: str, priority: str) -> bool:
@@ -626,15 +630,18 @@ async def chat(payload: ChatIn):
         )
 
     email_sent = False
+    email_error = ""
     if email_flag:
         target = email_to or payload.email or ""
         if target:
-            email_sent = await send_quote_email(
+            email_sent, email_error = await send_quote_email(
                 target, payload.name, quote_ids,
                 "Thank you for your request. Our team will confirm the details "
                 "and quantities for the products you asked about, and will "
                 "send the full quotation within one business day.",
             )
+        else:
+            email_error = "no email address available"
         if email_sent:
             clean_reply += f"\n\nYour quotation has been emailed to {target}."
         else:
@@ -650,6 +657,7 @@ async def chat(payload: ChatIn):
         ticketLogged=ticket_logged,
         emailSent=email_sent,
         emailTo=(email_to or payload.email) if email_flag else "",
+        emailError=email_error,
         status="ok",
     )
 
