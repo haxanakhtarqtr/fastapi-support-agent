@@ -457,16 +457,17 @@ async def send_quote_email(to_addr: str, customer_name: str, quote_ids: List[str
         senders.append(("Resend", _send_via_resend))
     if not senders:
         return False, "no sender configured"
-    last_err = "unknown"
+    errors = []
     for label, fn in senders:
         try:
             await asyncio.to_thread(fn, to_addr, subject, html)
             print(f"Quote email ({label}) sent to {to_addr} ({len(items)} items)")
             return True, ""
         except Exception as e:
-            last_err = f"{label}: {type(e).__name__}: {e}"
+            err = f"{label}: {type(e).__name__}: {e}"
+            errors.append(err)
             print(f"Quote email ({label}) failed: {e}")
-    return False, last_err
+    return False, " | ".join(errors)
 
 
 async def send_escalation_email(name: str, email: str, message: str, reply: str, priority: str) -> bool:
