@@ -19,11 +19,14 @@ Endpoints:
     POST /chat            body: { name, email, message }
 """
 
+import asyncio
 import base64
 import json
 import os
 import re
+import smtplib
 from datetime import datetime, timezone
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import List, Optional, Dict, Tuple
 from pathlib import Path
@@ -61,6 +64,12 @@ ESCALATION_TO = os.getenv("ESCALATION_TO", "qtrarabunited@gmail.com")
 
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 RESEND_FROM = os.getenv("RESEND_FROM", "Feni Support <onboarding@resend.dev>")
+
+SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = os.getenv("SMTP_USER", "")
+SMTP_PASS = os.getenv("SMTP_PASS", "")
+SMTP_FROM = os.getenv("SMTP_FROM", "")
 
 CATALOG_TAB = "RAG_Catalog"
 TICKET_TAB = "Sheet1"
@@ -401,37 +410,59 @@ def _quote_html(items: List[dict], customer_name: str, fallback_note: str) -> st
     )
 
 
+def _send_via_smtp(to_addr: str, subject: str, html: str) -> None:
+    """Send HTML email through SMTP (Gmail relay). Raises on failure."""
+    msg = MIMEMultipart("alternative")
+    msg["From"] = SMTP_FROM or f"Feni Trading & Contracting <{SMTP_USER}>"
+    msg["To"] = to_addr
+    msg["Subject"] = subject
+    msg.attach(MIMEText(html, "html"))
+    with smtplib.SMTP(STMP_HOST, SMTP_PORT, timeout=30) as server:
+        server.starttls()
+        server.login(SMTP_USER, SMTP_PASS)
+        server.sendmail(SMTP_USER, [to_addr], msg.as_string())
+
+
+def _send_via_resend(to_addr: str, subject: str, html: str) -> None:
+    """Send HTML email through Resend API. Raises on failure."""
+    import httpx as _h
+    r = _h.post(
+        "https://api.resend.com/emails",
+        headers={
+            "Authorization": f"Bearer {RESEND_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        json={"from": RESEND_FROM, "to": [to_addr], "subject": subject, "html": html},
+        timeout=30.0,
+    )
+    if r.status_code not in (200, 201, 202):
+        raise RuntimeError(f"Resend {r.status_code}: {r.text[:300]}")
+
+
 async def send_quote_email(to_addr: str, customer_name: str, quote_ids: List[str], fallback_note: str) -> bool:
-    """Send an HTML quotation to the customer via Resend. Returns False if not configured."""
-    if not RESEND_API_KEY or not to_addr:
+    """Send an HTML quotation to the customer. SMTP first (if configured), then Resend."""
+    if not to_addr:
         return False
     catalog = await read_catalog()
     by_id = {r.get("id", "").upper(): r for r in catalog}
     items = [by_id[q] for q in quote_ids if q.upper() in by_id]
     html = _quote_html(items, customer_name, fallback_note)
-    try:
-        r = await HTTP.post(
-            "https://api.resend.com/emails",
-            headers={
-                "Authorization": f"Bearer {RESEND_API_KEY}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "from": RESEND_FROM,
-                "to": [to_addr],
-                "subject": f"Your Feni Trading quotation, {customer_name}",
-                "html": html,
-            },
-            timeout=30.0,
-        )
-        if r.status_code not in (200, 201, 202):
-            print(f"Resend quote email FAILED ({r.status_code}): {r.text[:300]}")
-        else:
-            print(f"Resend quote email sent to {to_addr} ({len(items)} items)")
-        return r.status_code in (200, 201, 202)
-    except Exception as e:
-        print(f"Resend quote email error: {e}")
+    subject = f"Your Feni Trading quotation, {customer_name}"
+    senders = []
+    if SMTP_USER:
+        senders.append(("SMTP", _send_via_smtp))
+    if RESEND_API_KEY:
+        senders.append(("Resend", _send_via_resend))
+    if not senders:
         return False
+    for label, fn in senders:
+        try:
+            await asyncio.to_thread(fn, to_addr, subject, html)
+            print(f"Quote email ({label}) sent to {to_addr} ({len(items)} items)")
+            return True
+        except Exception as e:
+            print(f"Quote email ({label}) failed: {e}")
+    return False
 
 
 async def send_escalation_email(name: str, email: str, message: str, reply: str, priority: str) -> bool:
@@ -563,6 +594,7 @@ async def health():
         "sheets_configured": bool(GOOGLE_ACCESS_TOKEN),
         "gmail_configured": bool(GMAIL_ACCESS_TOKEN),
         "resend_configured": bool(RESEND_API_KEY),
+        "smtp_configured": bool(SMTP_USER),
     }
 
 
