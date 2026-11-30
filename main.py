@@ -308,23 +308,36 @@ _DECISION_RE = re.compile(
 
 
 def _strip_decision(text: str) -> str:
-    return _DECISION_RE.sub("", text).strip()
+    text = text or ""
+    m = list(re.finditer(r"---\s*\n\s*PRIORITY:\s*(HIGH|MEDIUM|LOW)", text, re.IGNORECASE))
+    if not m:
+        return _DECISION_RE.sub("", text).strip()
+    return text[: m[-1].start()].rstrip()
 
 
 def _parse_decision(text: str):
-    m = _DECISION_RE.search(text or "")
-    if not m:
+    """Robust parse: find the LAST machine block (PRIORITY line) and parse from there."""
+    text = text or ""
+    matches = list(re.finditer(r"PRIORITY:\s*(HIGH|MEDIUM|LOW)", text, re.IGNORECASE))
+    if not matches:
         return "MEDIUM", False, False, "", []
-    priority = m.group(1).upper()
-    escalate = m.group(2).upper() == "YES"
-    email_flag = (m.group(3) or "NO").upper() == "YES" if m.group(3) else False
-    email_to = (m.group(4) or "").strip()
-    if email_to.lower() in ("none", "-"):
+    tail = text[matches[-1].start():]
+    priority = matches[-1].group(1).upper()
+
+    def _get(pat: str) -> Optional[str]:
+        m = re.search(pat, tail, re.IGNORECASE)
+        return m.group(1).strip() if m else None
+
+    escalate = (_get(r"ESCALATE:\s*(YES|NO)") or "NO").upper() == "YES"
+    email_flag = (_get(r"EMAIL:\s*(YES|NO)") or "NO").upper() == "YES"
+    email_to = _get(r"EMAIL_TO:\s*([^\n]+)") or ""
+    if email_to.lower() in ("none", "one", "-"):
         email_to = ""
+    quote_raw = _get(r"QUOTE:\s*([^\n]+)") or ""
     quote_ids = [
-        q.strip().upper()
-        for q in re.split(r"[,\s]+", (m.group(5) or "").strip())
-        if q.strip() and q.strip().lower() not in ("none", "-")
+        q.upper()
+        for q in re.split(r"[,\s]+", quote_raw)
+        if q and q.lower() not in ("none", "one", "-")
     ]
     return priority, escalate, email_flag, email_to, quote_ids
 
@@ -411,8 +424,13 @@ async def send_quote_email(to_addr: str, customer_name: str, quote_ids: List[str
             },
             timeout=30.0,
         )
+        if r.status_code not in (200, 201, 202):
+            print(f"Resend quote email FAILED ({r.status_code}): {r.text[:300]}")
+        else:
+            print(f"Resend quote email sent to {to_addr} ({len(items)} items)")
         return r.status_code in (200, 201, 202)
-    except Exception:
+    except Exception as e:
+        print(f"Resend quote email error: {e}")
         return False
 
 
