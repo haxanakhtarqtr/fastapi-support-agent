@@ -59,6 +59,9 @@ GOOGLE_ACCESS_TOKEN = os.getenv("GOOGLE_ACCESS_TOKEN", "")
 GMAIL_ACCESS_TOKEN = os.getenv("GMAIL_ACCESS_TOKEN", "")
 ESCALATION_TO = os.getenv("ESCALATION_TO", "qtrarabunited@gmail.com")
 
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+RESEND_FROM = os.getenv("RESEND_FROM", "Feni Support <onboarding@resend.dev>")
+
 CATALOG_TAB = "RAG_Catalog"
 TICKET_TAB = "Sheet1"
 
@@ -102,9 +105,19 @@ SYSTEM_MESSAGE = (
     "follow up. "
     "(6) End the customer-facing part with: 'A team member will follow up within one "
     "business day.' "
-    "(7) ALWAYS finish your whole reply with this exact two-line block, after a blank "
-    "line: ---\\nPRIORITY: <HIGH|MEDIUM|LOW>\\nESCALATE: <YES|NO> "
-    "(8) Product price, stock and product facts must come ONLY from the RETRIEVED "
+    "(7) If the customer asks you to send a quotation or email (e.g. 'email me the "
+    "quote', 'send it to my email'), set EMAIL: YES in the block below. Put the "
+    "customer's specified address in EMAIL_TO (or their own email if they did not "
+    "specify one; use 'none' if no address is known). In QUOTE, list the catalog "
+    "item IDs (e.g. FENI-001,FENI-009) of the products the customer asked about, "
+    "taking IDs ONLY from the retrieved context; use 'none' if no matching items. "
+    "In the customer-facing reply, say the quotation is being emailed. "
+    "(8) NEVER promise to email something yourself unless you set EMAIL: YES in the "
+    "block. "
+    "(9) ALWAYS finish your whole reply with this exact block, after a blank line: "
+    "---\\nPRIORITY: <HIGH|MEDIUM|LOW>\\nESCALATE: <YES|NO>\\nEMAIL: <YES|NO>\\n"
+    "EMAIL_TO: <address|none>\\nQUOTE: <FENI-001,...|none> "
+    "(10) Product price, stock and product facts must come ONLY from the RETRIEVED "
     "PRODUCT CATALOG CONTEXT block in the customer message; if the product is not in "
     "that context, promise to confirm instead of guessing."
 )
@@ -123,6 +136,8 @@ class ChatOut(BaseModel):
     priority: str
     escalated: bool
     ticketLogged: bool
+    emailSent: bool = False
+    emailTo: str = ""
     status: str
 
 
@@ -282,7 +297,12 @@ async def agnes_chat(system: str, user: str) -> str:
 
 
 _DECISION_RE = re.compile(
-    r"---\s*\n\s*PRIORITY:\s*(HIGH|MEDIUM|LOW)\s*\n\s*ESCALATE:\s*(YES|NO)",
+    r"---\s*\n"
+    r"\s*PRIORITY:\s*(HIGH|MEDIUM|LOW)\s*\n"
+    r"\s*ESCALATE:\s*(YES|NO)\s*\n?"
+    r"(?:\s*EMAIL:\s*(YES|NO)\s*\n"
+    r"\s*EMAIL_TO:\s*([^\n]+?)\s*\n"
+    r"\s*QUOTE:\s*([^\n]+?)\s*)?",
     re.IGNORECASE,
 )
 
@@ -293,9 +313,20 @@ def _strip_decision(text: str) -> str:
 
 def _parse_decision(text: str):
     m = _DECISION_RE.search(text or "")
-    priority = m.group(1).upper() if m else "MEDIUM"
-    escalate = (m.group(2).upper() == "YES") if m else False
-    return priority, escalate
+    if not m:
+        return "MEDIUM", False, False, "", []
+    priority = m.group(1).upper()
+    escalate = m.group(2).upper() == "YES"
+    email_flag = (m.group(3) or "NO").upper() == "YES" if m.group(3) else False
+    email_to = (m.group(4) or "").strip()
+    if email_to.lower() in ("none", "-"):
+        email_to = ""
+    quote_ids = [
+        q.strip().upper()
+        for q in re.split(r"[,\s]+", (m.group(5) or "").strip())
+        if q.strip() and q.strip().lower() not in ("none", "-")
+    ]
+    return priority, escalate, email_flag, email_to, quote_ids
 
 
 async def log_ticket(name: str, email: str, message: str, priority: str) -> bool:
@@ -313,6 +344,74 @@ async def log_ticket(name: str, email: str, message: str, priority: str) -> bool
             json={"values": [[_iso_now(), name, email, message, priority]]},
         )
         return True
+    except Exception:
+        return False
+
+
+def _quote_html(items: List[dict], customer_name: str, fallback_note: str) -> str:
+    """Build a simple HTML quotation from catalog records."""
+    rows = "".join(
+        (
+            "<tr>"
+            f"<td style='padding:8px 12px;border:1px solid #ddd'>{r.get('id','')}</td>"
+            f"<td style='padding:8px 12px;border:1px solid #ddd'>{r.get('product','')}</td>"
+            f"<td style='padding:8px 12px;border:1px solid #ddd'>{r.get('price','')}</td>"
+            f"<td style='padding:8px 12px;border:1px solid #ddd'>{r.get('stock','')}</td>"
+            f"<td style='padding:8px 12px;border:1px solid #ddd'>{r.get('notes','')}</td>"
+            "</tr>"
+        )
+        for r in items
+    )
+    if items:
+        body = (
+            "<table style='border-collapse:collapse;font-size:14px'>"
+            "<tr style='background:#0b1220;color:#fff'>"
+            "<th style='padding:8px 12px;border:1px solid #ddd'>ID</th>"
+            "<th style='padding:8px 12px;border:1px solid #ddd'>Product</th>"
+            "<th style='padding:8px 12px;border:1px solid #ddd'>Price</th>"
+            "<th style='padding:8px 12px;border:1px solid #ddd'>Stock</th>"
+            "<th style='padding:8px 12px;border:1px solid #ddd'>Notes</th>"
+            "</tr>" + rows + "</table>"
+        )
+    else:
+        body = f"<p style='font-size:14px'>{fallback_note}</p>"
+    return (
+        "<div style='font-family:Arial,sans-serif'>"
+        f"<h2 style='color:#0b1220'>Feni Trading &amp; Contracting — Quotation</h2>"
+        f"<p style='font-size:14px'>Prepared for: {customer_name} · "
+        f"{datetime.now(timezone.utc).strftime('%d %b %Y')} · Doha, Qatar</p>"
+        f"{body}"
+        "<p style='font-size:12px;color:#666;margin-top:16px'>"
+        "Prices are valid for 7 days. A team member will follow up to confirm "
+        "quantities, delivery and any applicable discounts.</p>"
+        "</div>"
+    )
+
+
+async def send_quote_email(to_addr: str, customer_name: str, quote_ids: List[str], fallback_note: str) -> bool:
+    """Send an HTML quotation to the customer via Resend. Returns False if not configured."""
+    if not RESEND_API_KEY or not to_addr:
+        return False
+    catalog = await read_catalog()
+    by_id = {r.get("id", "").upper(): r for r in catalog}
+    items = [by_id[q] for q in quote_ids if q.upper() in by_id]
+    html = _quote_html(items, customer_name, fallback_note)
+    try:
+        r = await HTTP.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {RESEND_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "from": RESEND_FROM,
+                "to": [to_addr],
+                "subject": f"Your Feni Trading quotation, {customer_name}",
+                "html": html,
+            },
+            timeout=30.0,
+        )
+        return r.status_code in (200, 201, 202)
     except Exception:
         return False
 
@@ -417,7 +516,8 @@ async function send(){
       body:JSON.stringify({name:'Web demo',email:'web@demo',message:msg})})).json();
     add('a',r.reply);
     const meta=document.createElement('div');meta.className='meta';
-    meta.textContent=`PRIORITY ${r.priority} · ESCALATE ${r.escalated?'YES':'NO'} · ticket ${r.ticketLogged?'logged':'skipped'}`;
+    const emailBit=r.emailSent?('email → '+r.emailTo+' ✓'):'email not requested';
+    meta.textContent=`PRIORITY ${r.priority} · ESCALATE ${r.escalated?'YES':'NO'} · ticket ${r.ticketLogged?'logged':'skipped'} · ${emailBit}`;
     document.getElementById('log').appendChild(meta);
   }catch(e){add('a','⚠️ Request failed: '+e)}
   go.disabled=false;go.textContent='Send';
@@ -444,6 +544,7 @@ async def health():
         "catalog_embeddings_loaded": len(_catalog_embs),
         "sheets_configured": bool(GOOGLE_ACCESS_TOKEN),
         "gmail_configured": bool(GMAIL_ACCESS_TOKEN),
+        "resend_configured": bool(RESEND_API_KEY),
     }
 
 
@@ -462,7 +563,7 @@ async def chat(payload: ChatIn):
     )
 
     raw = await agnes_chat(SYSTEM_MESSAGE, user_prompt)
-    priority, escalated = _parse_decision(raw)
+    priority, escalated, email_flag, email_to, quote_ids = _parse_decision(raw)
     clean_reply = _strip_decision(raw)
 
     ticket_logged = await log_ticket(
@@ -474,11 +575,31 @@ async def chat(payload: ChatIn):
             payload.name, payload.email, payload.message, clean_reply, priority
         )
 
+    email_sent = False
+    if email_flag:
+        target = email_to or payload.email or ""
+        if target:
+            email_sent = await send_quote_email(
+                target, payload.name, quote_ids,
+                "Thank you for your request. Our team will confirm the details "
+                "and quantities for the products you asked about, and will "
+                "send the full quotation within one business day.",
+            )
+        if email_sent:
+            clean_reply += f"\n\nYour quotation has been emailed to {target}."
+        else:
+            clean_reply += (
+                "\n\nI've noted your email request — our team will send the "
+                "quotation within one business day."
+            )
+
     return ChatOut(
         reply=clean_reply,
         priority=priority,
         escalated=escalated,
         ticketLogged=ticket_logged,
+        emailSent=email_sent,
+        emailTo=(email_to or payload.email) if email_flag else "",
         status="ok",
     )
 
