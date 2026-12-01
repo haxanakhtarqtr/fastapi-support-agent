@@ -63,7 +63,7 @@ GMAIL_ACCESS_TOKEN = os.getenv("GMAIL_ACCESS_TOKEN", "")
 ESCALATION_TO = os.getenv("ESCALATION_TO", "qtrarabunited@gmail.com")
 
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
-RESEND_FROM = os.getenv("RESEND_FROM", "Feni Support <onboarding@resend.dev>")
+RESEND_FROM = os.getenv("RESEND_FROM", "Feni Trading & Contracting <support@hasanakhtar.co.uk>")
 
 SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
