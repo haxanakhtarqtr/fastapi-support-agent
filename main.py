@@ -371,43 +371,139 @@ async def log_ticket(name: str, email: str, message: str, priority: str) -> bool
         return False
 
 
-def _quote_html(items: List[dict], customer_name: str, fallback_note: str) -> str:
-    """Build a simple HTML quotation from catalog records."""
-    rows = "".join(
-        (
-            "<tr>"
-            f"<td style='padding:8px 12px;border:1px solid #ddd'>{r.get('id','')}</td>"
-            f"<td style='padding:8px 12px;border:1px solid #ddd'>{r.get('product','')}</td>"
-            f"<td style='padding:8px 12px;border:1px solid #ddd'>{r.get('price','')}</td>"
-            f"<td style='padding:8px 12px;border:1px solid #ddd'>{r.get('stock','')}</td>"
-            f"<td style='padding:8px 12px;border:1px solid #ddd'>{r.get('notes','')}</td>"
-            "</tr>"
-        )
-        for r in items
-    )
-    if items:
-        body = (
-            "<table style='border-collapse:collapse;font-size:14px'>"
-            "<tr style='background:#0b1220;color:#fff'>"
-            "<th style='padding:8px 12px;border:1px solid #ddd'>ID</th>"
-            "<th style='padding:8px 12px;border:1px solid #ddd'>Product</th>"
-            "<th style='padding:8px 12px;border:1px solid #ddd'>Price</th>"
-            "<th style='padding:8px 12px;border:1px solid #ddd'>Stock</th>"
-            "<th style='padding:8px 12px;border:1px solid #ddd'>Notes</th>"
-            "</tr>" + rows + "</table>"
-        )
-    else:
-        body = f"<p style='font-size:14px'>{fallback_note}</p>"
+def _stock_badge(stock: str) -> tuple[str, str]:
+    """Return (bg-color class, text-color class) for stock status."""
+    s = (stock or "").lower()
+    if "limited" in s or "low" in s:
+        return ("bg-amber-50 border border-amber-300 text-amber-700", "bg-amber-500")
+    # default: in-stock / available
+    return ("bg-emerald-50 border border-emerald-300 text-emerald-700", "bg-emerald-500")
+
+
+def _quote_table_row(item: dict, index: int) -> str:
+    stock_cls, dot_cls = _stock_badge(item.get("stock", ""))
     return (
-        "<div style='font-family:Arial,sans-serif'>"
-        f"<h2 style='color:#0b1220'>Feni Trading &amp; Contracting — Quotation</h2>"
-        f"<p style='font-size:14px'>Prepared for: {customer_name} · "
-        f"{datetime.now(timezone.utc).strftime('%d %b %Y')} · Doha, Qatar</p>"
-        f"{body}"
-        "<p style='font-size:12px;color:#666;margin-top:16px'>"
-        "Prices are valid for 7 days. A team member will follow up to confirm "
-        "quantities, delivery and any applicable discounts.</p>"
+        "<tr class='hover:bg-slate-50 transition-colors'>"
+        f"<td class='px-5 py-4 text-slate-400 font-mono text-xs'>{index:02d}</td>"
+        "<td>"
+        f"<span class='font-semibold text-[#1e293b]'>{_esc(item.get('product', ''))}</span>"
+        f"<p class='text-slate-400 text-xs mt-0.5'>{_esc(item.get('notes', ''))}</p>"
+        "</td>"
+        f"<td><span class='text-slate-500'>{_esc(item.get('cat', ''))}</span></td>"
+        f"<td class='px-5 py-4 text-right'><span class='text-lg font-bold text-[#1e293b]'>{_esc(item.get('price', ''))}</span></td>"
+        f"<td class='px-5 py-4 text-center'><span class='inline-flex items-center gap-1.5 {stock_cls} text-xs font-semibold px-2.5 py-1 rounded-full'><span class='w-1.5 h-1.5 {dot_cls} rounded-full'></span>{_esc(item.get('stock', 'N/A'))}</span></td>"
+        "</tr>"
+    )
+
+
+def _quote_mobile_card(item: dict, index: int) -> str:
+    stock_cls, dot_cls = _stock_badge(item.get("stock", ""))
+    return (
+        "<div class='bg-slate-50 rounded-xl p-4 border border-slate-200'>"
+        "<div class='flex items-start justify-between gap-3'>"
+        "<div class='flex-1 min-w-0'>"
+        f"<div class='flex items-center gap-2 mb-1'><span class='text-slate-400 font-mono text-xs'>#{index:02d}</span><span class='bg-slate-200 text-slate-600 text-xs font-medium px-2 py-0.5 rounded'>{_esc(item.get('cat', 'Item'))}</span></div>"
+        f"<h3 class='font-bold text-[#1e293b] text-base'>{_esc(item.get('product', ''))}</h3>"
+        f"<p class='text-slate-400 text-xs mt-1'>{_esc(item.get('notes', ''))}</p>"
         "</div>"
+        f"<div class='text-right shrink-0'><p class='text-xl font-bold text-[#1e293b]'>{_esc(item.get('price', ''))}</p><p class='text-slate-400 text-xs'>per unit</p></div>"
+        "</div>"
+        f"<div class='mt-3'><span class='inline-flex items-center gap-1.5 {stock_cls} text-xs font-semibold px-2.5 py-1 rounded-full'><span class='w-1.5 h-1.5 {dot_cls} rounded-full'></span>{_esc(item.get('stock', 'N/A'))}</span></div>"
+        "</div>"
+    )
+
+
+def _esc(s: str) -> str:
+    """Minimal HTML entity escaper for email-safe output."""
+    return (
+        s.replace("&", "&amp;")
+         .replace("<", "&lt;")
+         .replace(">", "&gt;")
+         .replace('"', "&quot;")
+    )
+
+
+def _quote_html(items: List[dict], customer_name: str, fallback_note: str) -> str:
+    """Build a professional responsive HTML quotation using Tailwind classes."""
+    ref = datetime.now(timezone.utc).strftime("%y%m%d-%H%M")[:10].upper()
+    date_str = datetime.now(timezone.utc).strftime("%d %b %Y")
+    client = _esc(customer_name)
+
+    table_rows = "\n".join(_quote_table_row(r, i + 1) for i, r in enumerate(items)) if items else ""
+    mobile_cards = "\n".join(_quote_mobile_card(r, i + 1) for i, r in enumerate(items)) if items else ""
+
+    body_section = (
+        "<!-- Table heading -->\n"
+        "<div class='mt-8'><div class='flex items-center gap-2 mb-4'><span class='w-1 h-5 bg-amber-500 rounded-full'></span>"
+        "<h2 class='text-lg font-bold text-[#1e293b]'>Quoted Items</h2></div></div>\n"
+        "<div class='hidden md:block rounded-xl border border-slate-200 overflow-hidden'>"
+        "<table class='w-full text-sm'><thead>"
+        "<tr class='bg-[#1e293b] text-white'>"
+        "<th class='text-left px-5 py-3.5 font-semibold w-16'>#</th>"
+        "<th class='text-left px-5 py-3.5 font-semibold'>Product</th>"
+        "<th class='text-left px-5 py-3.5 font-semibold'>Category</th>"
+        "<th class='text-right px-5 py-3.5 font-semibold'>Unit Price</th>"
+        "<th class='text-center px-5 py-3.5 font-semibold'>Stock</th>"
+        "</tr></thead><tbody class='divide-y divide-slate-100'>\n"
+        f"{table_rows or f'<tr><td colspan=\"5\" class=\"px-5 py-6 text-center text-slate-500\">{_esc(fallback_note)}</td></tr>'}\n"
+        "</tbody></table></div>\n"
+        f"<div class='md:hidden space-y-4'>\n{mobile_cards}\n</div>"
+    )
+
+    notes_items = (
+        "<li class='flex items-start gap-2'><span class='text-amber-500 mt-1.5 shrink-0'>●</span>"
+        "Prices are exclusive of delivery charges where applicable.</li>"
+        "<li class='flex items-start gap-2'><span class='text-amber-500 mt-1.5 shrink-0'>●</span>"
+        "Delivery availability and lead times subject to confirmation at time of order.</li>"
+        "<li class='flex items-start gap-2'><span class='text-amber-500 mt-1.5 shrink-0'>●</span>"
+        f"This quotation is valid for <strong class='text-[#1e293b]'>7 days</strong> from the date of issue.</li>"
+    )
+
+    return (
+        "<!DOCTYPE html>\n<html lang='en'><head>"
+        "<meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/>"
+        "<title>Feni Trading Quotation</title>"
+        "<script src='https://cdn.tailwindcss.com'></script>"
+        "<link rel='preconnect' href='https://fonts.googleapis.com'/>"
+        "<link rel='preconnect' href='https://fonts.gstatic.com' crossorigin/>"
+        "<link href='https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap' rel='stylesheet'/>"
+        "<style>body{font-family:'Inter',sans-serif}</style>"
+        "</head><body class='bg-gray-50 min-h-screen flex items-center justify-center p-4'>\n"
+        "<div class='w-full max-w-2xl bg-white shadow-xl rounded-2xl overflow-hidden border border-slate-200'>\n"
+        "<div class='bg-[#1e293b] px-6 py-8 text-white'>"
+        "<div class='flex items-start justify-between gap-4'>"
+        "<div><h1 class='text-2xl font-bold tracking-tight'>FENI TRADING &amp; CONTRACTING</h1>"
+        f"<p class='text-slate-400 text-sm mt-1'>Construction Materials &amp; Supplies — Doha, Qatar</p></div>"
+        "<div class='text-right shrink-0 hidden sm:block'>"
+        "<div class='inline-flex items-center gap-2 bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-xs font-semibold px-3 py-1.5 rounded-full'>"
+        "<span class='w-2 h-2 bg-emerald-400 rounded-full animate-pulse'></span>OFFICIAL QUOTATION</div></div>"
+        "</div>"
+        "<div class='mt-6 pt-5 border-t border-slate-700/50 flex flex-wrap gap-x-8 gap-y-3 text-sm'>"
+        f"<div><span class='text-slate-400 block text-xs uppercase tracking-wider mb-1'>Quotation For</span>"
+        f"<span class='font-semibold text-white'>{client}</span></div>"
+        f"<div><span class='text-slate-400 block text-xs uppercase tracking-wider mb-1'>Date Issued</span>"
+        f"<span class='font-semibold text-white'>{date_str}</span></div>"
+        f"<div><span class='text-slate-400 block text-xs uppercase tracking-wider mb-1'>Reference</span>"
+        f"<span class='font-semibold text-white'>FTC-{ref}</span></div>"
+        "</div></div>\n"
+        "<div class='sm:hidden px-6 pt-4 flex justify-end'>"
+        "<span class='inline-flex items-center gap-2 bg-emerald-500/15 border border-emerald-400/30 text-emerald-600 text-xs font-semibold px-3 py-1.5 rounded-full'>"
+        "<span class='w-2 h-2 bg-emerald-400 rounded-full animate-pulse'></span>OFFICIAL QUOTATION</span></div>\n"
+        "<div class='px-6 py-8'>"
+        f"<p class='text-slate-600 text-base leading-relaxed'>Thank you for your inquiry. Below is our official quotation prepared from the latest available pricing and stock information.</p>\n"
+        f"{body_section}\n"
+        "<div class='mt-6 bg-[#1e293b] rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-3'>"
+        f"<div class='text-slate-300 text-sm'>Quotation reference: <span class='text-white font-mono font-semibold'>FTC-{ref}</span></div>"
+        "<div class='text-amber-400 text-sm font-semibold flex items-center gap-2'>"
+        "<svg class='w-4 h-4' fill='none' stroke='currentColor' viewBox='0 0 24 24'><path stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z'/></svg>Valid for 7 days</div>"
+        "</div>\n"
+        "<div class='mt-6'><h3 class='text-sm font-semibold text-[#1e293b] mb-3 flex items-center gap-2'><span class='w-1 h-4 bg-amber-500 rounded-full'></span>Important Notes</h3>"
+        "<ul class='space-y-2 text-sm text-slate-600'>\n"
+        f"{notes_items}\n</ul></div></div>\n"
+        "<div class='border-t border-slate-200 px-6 py-5 bg-slate-50 flex flex-wrap items-center justify-between gap-3'>"
+        f"<div class='text-slate-500 text-sm'><span class='font-semibold text-[#1e293b]'>Feni Trading &amp; Contracting</span><span class='mx-2 text-slate-300'>|</span>Doha, Qatar</div>"
+        f"<div class='text-slate-400 text-xs'>Quotation generated on {date_str} · Ref FTC-{ref}</div></div>\n"
+        "</div></body></html>"
     )
 
 
