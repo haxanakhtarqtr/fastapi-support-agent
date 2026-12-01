@@ -309,11 +309,11 @@ async def agnes_chat(system: str, user: str) -> str:
 _DECISION_RE = re.compile(
     r"---\s*\n"
     r"\s*PRIORITY:\s*(HIGH|MEDIUM|LOW)\s*\n"
-    r"\s*ESCALATE:\s*(YES|NO)\s*\n?"
+    r"\s*ESCALATE:\s*(YES|NO)\s*\n"
     r"(?:\s*EMAIL:\s*(YES|NO)\s*\n"
-    r"\s*EMAIL_TO:\s*([^\n]+?)\s*\n"
-    r"\s*QUOTE:\s*([^\n]+?)\s*)?",
-    re.IGNORECASE,
+    r"\s*EMAIL_TO:\s*([^\n]+)\s*\n"
+    r"\s*QUOTE:\s*([^\n]+))",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
