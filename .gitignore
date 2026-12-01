@@ -6,6 +6,7 @@ venv/
 
 # Secrets — never commit
 .env
+*.key
 
 # OS
 Thumbs.db
@@ -13,3 +14,7 @@ Thumbs.db
 
 # Uvicorn logs
 *.log
+
+# Generated previews (not needed in production)
+_preview_quote.html
+_quote_template.html
