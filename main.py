@@ -418,7 +418,7 @@ def _send_via_smtp(to_addr: str, subject: str, html: str) -> None:
     msg["To"] = to_addr
     msg["Subject"] = subject
     msg.attach(MIMEText(html, "html"))
-    with smtplib.SMTP(STMP_HOST, SMTP_PORT, timeout=30) as server:
+    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as server:
         server.starttls()
         server.login(SMTP_USER, SMTP_PASS)
         server.sendmail(SMTP_USER, [to_addr], msg.as_string())
