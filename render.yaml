@@ -31,3 +31,13 @@ services:
         value: "1pgvzAjoCsBp1Vcz6jdGg97Lk_vVekoTG1KknM2mrH90"
       - key: ESCALATION_TO
         value: "qtrarabunited@gmail.com"
+      - key: RESEND_API_KEY
+        # Resend API key (optional; SMTP falls back if unset)
+        value: ""
+      - key: RESEND_FROM
+        value: "Feni Trading & Contracting <support@hasanakhtar.co.uk>"
+      - key: SMTP_USER
+        # Gmail app password relay (optional; prefer Resend for verified domain)
+        value: ""
+      - key: SMTP_PASS
+        value: ""
