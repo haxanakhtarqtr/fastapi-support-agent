@@ -18,6 +18,7 @@ Thumbs.db
 # Generated previews (not needed in production)
 _preview_quote.html
 _quote_template.html
+_email_preview.html
 _live_test.html
 _test_new.html
 *.tmp
